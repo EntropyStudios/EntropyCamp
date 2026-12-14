@@ -17,6 +17,7 @@ from pathlib import Path
 
 PREFIX = "claude-"
 SESSION = re.compile(r"^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
+LOCAL_COMMAND = re.compile(r"^/(?:compact|resume|clear|exit|quit|help|status|rename|model|cost|context|permissions|config|settings|login|logout|rewind|memory|agents|hooks|mcp|tasks|stats|theme|vim|doctor|terminal-setup|ide|add-dir|export|copy|fork)(?:$|[\s'\"])")
 
 
 def is_claude(identifier):
@@ -33,6 +34,8 @@ def timestamp(value):
 class ClaudeSessions:
     def __init__(self, home, cloudcli_db=None):
         self.root = Path(home).expanduser() / "projects"
+        self.runtime_root = Path(home).expanduser() / 'sessions'
+        self.proc_root = Path('/proc')
         self.lock = threading.RLock()
         self.paths = {}
         self.cache = {}
@@ -150,7 +153,7 @@ class ClaudeSessions:
                     turns[-1]["status"] = "interrupted"
                 result.update(status="idle", phase="idle", phaseLabel="已中断", toolKind="", activityStartedAt=None)
                 return
-            if prompt.startswith(("<local-command", "<command-name>", "<local-command-stdout>")):
+            if LOCAL_COMMAND.match(prompt.strip()) or prompt.startswith(("<local-command", "<command-name>", "<local-command-stdout>")):
                 return
             if turns and turns[-1]["status"] == "inProgress":
                 turns[-1]["status"] = "interrupted"
@@ -179,11 +182,15 @@ class ClaudeSessions:
             if row.get("isApiErrorMessage"):
                 turn["status"] = "failed"
                 result.update(status="idle", phase="idle", phaseLabel="请求失败", toolKind="", activityStartedAt=None)
+            elif message.get('stop_reason') in {'refusal', 'max_tokens', 'model_context_window_exceeded'}:
+                if turn['status'] != 'completed':
+                    turn['status'] = 'failed'
+                result.update(status='idle', phase='idle', phaseLabel='请求已停止', toolKind='', activityStartedAt=None)
             elif terminal:
                 turn.update(completedAt=when, status="completed")
                 result.update(status="idle", phase="idle", phaseLabel="保持关注", toolKind="", activityStartedAt=None,
                               latestCompletedTurnId=turn["id"], latestCompletedAt=when)
-            else:
+            elif turn['status'] == 'inProgress':
                 phase = "executing" if tools else "outputting" if texts else "reasoning"
                 result.update(status="active", phase=phase, phaseLabel={"executing": "执行工具", "outputting": "AI 输出", "reasoning": "处理中"}[phase],
                               toolKind=str(tools[-1].get("name") or "") if tools else "")
@@ -193,19 +200,67 @@ class ClaudeSessions:
                 turns[-1]["status"] = "interrupted"
             result.update(status="idle", phase="idle", phaseLabel="保持关注", toolKind="", activityStartedAt=None)
 
+    def _runtime_records(self):
+        """Validate Claude's own process registry; stale files/PID reuse aren't live."""
+        if not self.runtime_root.is_dir():
+            return None
+        records = {}
+        for path in self.runtime_root.glob('*.json'):
+            try:
+                if path.is_symlink():
+                    continue
+                row = json.loads(path.read_text())
+                sid, pid = row.get('sessionId'), row.get('pid')
+                if not isinstance(sid, str) or not SESSION.fullmatch(sid) or not isinstance(pid, int) or path.stem != str(pid):
+                    continue
+                stat = (self.proc_root / str(pid) / 'stat').read_text()
+                start_ticks = stat[stat.rfind(')') + 2:].split()[19]
+                if not row.get('procStart') or str(row['procStart']) != start_ticks:
+                    continue
+                records.setdefault(PREFIX + sid, []).append(row)
+            except (OSError, ValueError, TypeError, IndexError, AttributeError):
+                continue
+        return records
+
+    def _public(self, row, runtimes):
+        value = {k:v for k,v in row.items() if k not in {'turns', 'customTitle'}}
+        if runtimes is None or not value['exists']:
+            return value
+        registered = runtimes.get(row['id'], [])
+        # Runtime metadata only describes activity. It must never fabricate a
+        # completed turn, alter transcript history, or increment completion counts.
+        latest_completion = row.get('latestCompletedAt') or 0
+        start = row.get('activityStartedAt') or latest_completion
+        current = [r for r in registered if isinstance(r.get('statusUpdatedAt'), (int, float)) and r['statusUpdatedAt']/1000 >= start]
+        working = [r for r in current if r.get('status') in {'working','running','busy','processing'} and r['statusUpdatedAt']/1000 > latest_completion]
+        if working:
+            value.update(status='active', phase=row['phase'] if row['status']=='active' else 'reasoning',
+                         phaseLabel=row['phaseLabel'] if row['status']=='active' else '处理中',
+                         activityStartedAt=row.get('activityStartedAt') or min(r['statusUpdatedAt'] for r in working)/1000,
+                         runtimeState='working')
+        elif row['status']=='active' and any(r.get('status') in {'idle','stopped','done'} for r in current):
+            value.update(status='idle', phase='idle', phaseLabel='保持关注', activityStartedAt=None, toolKind='', runtimeState='idle')
+        elif row['status']=='active' and not current and time.time() - (row.get('updatedAt') or start) > 120:
+            # A transcript with a dangling prompt is not evidence of live work.
+            # Preserve uncertainty instead of inventing either activity or success.
+            value.update(status='unknown', phase='idle', phaseLabel='状态待确认', activityStartedAt=None, toolKind='', runtimeState='unconfirmed')
+        return value
+
     def list_threads(self, limit=200):
         with self.lock:
             self._discover()
+            runtimes = self._runtime_records()
             rows = []
             for identifier in self.paths:
                 row = self._read(identifier)
                 if row["turns"]:
-                    rows.append({k: v for k, v in row.items() if k not in {"turns", "customTitle"}})
+                    rows.append(self._public(row, runtimes))
             return sorted(rows, key=lambda r: r.get("updatedAt") or 0, reverse=True)[:limit]
 
     def thread_statuses(self, identifiers):
         with self.lock:
-            return [{k: v for k, v in self._read(i).items() if k not in {"turns", "customTitle"}} for i in identifiers]
+            runtimes = self._runtime_records()
+            return [self._public(self._read(i), runtimes) for i in identifiers]
 
     def work_logs(self, identifiers, since=None, until=None, include_process=True):
         with self.lock:

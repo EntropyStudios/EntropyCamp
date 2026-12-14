@@ -4272,7 +4272,7 @@ function reminderCardMarkup(card, now, { focus = false, compact = false } = {}) 
         ? graphPhaseLabel(card, state)
         : rawState === "codex-paused"
           ? "提醒已暂停"
-          : "保持关注"
+          : card.codexStatus === "unknown" && card.codexPhaseLabel === "状态待确认" ? "状态待确认" : "保持关注"
     : rawState === "paused"
       ? "提醒已暂停"
       : rawState === "idle"

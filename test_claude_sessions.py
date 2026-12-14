@@ -10,6 +10,51 @@ UUID = "12345678-1234-1234-1234-123456789abc"
 
 
 class ClaudeSessionsTests(unittest.TestCase):
+    def test_local_commands_never_create_phantom_running_turns(self):
+        self.append('user',1,'Actual task')
+        self.append('assistant',2,[{'type':'text','text':'Done'}],stop_reason='end_turn')
+        self.append('user',3,'/compact')
+        self.append('user',4,'<command-name>/compact</command-name>')
+        self.assertEqual(self.status()['status'],'idle')
+        self.assertEqual(self.status()['latestCompletedTurnId'],'user-1')
+        self.assertEqual(len(self.client.work_logs([self.id])[0]['turns']),1)
+        self.path.write_text('')
+        self.append('user',5,"/resume'")
+        self.assertEqual(self.status()['status'],'idle')
+        self.assertEqual(self.client.list_threads(),[])
+
+    def test_supplemental_thinking_cannot_reopen_completed_turn(self):
+        self.append('user',1,'Task')
+        self.append('assistant',2,[{'type':'text','text':'Done'}],stop_reason='end_turn')
+        self.append('assistant',3,[{'type':'thinking','thinking':'hidden'}],stop_reason='end_turn')
+        self.assertEqual(self.status()['status'],'idle')
+        self.assertEqual(self.status()['latestCompletedTurnId'],'user-1')
+
+    def make_runtime(self, state='idle', proc_start='123', kernel_start='123', second=5):
+        runtime=self.home/'sessions';runtime.mkdir(exist_ok=True)
+        proc=self.home/'proc'/'42';proc.mkdir(parents=True,exist_ok=True)
+        (proc/'stat').write_text('42 (claude worker) '+' '.join(['S','1']+['0']*17+[kernel_start]+['0']*4))
+        when=__import__('datetime').datetime.fromisoformat(f'2026-10-23T10:00:{second:02d}+00:00').timestamp()*1000
+        (runtime/'42.json').write_text(json.dumps({'pid':42,'sessionId':UUID,'procStart':proc_start,'status':state,'statusUpdatedAt':when}))
+        self.client.proc_root=self.home/'proc'
+
+    def test_runtime_idle_stops_spinner_without_fabricating_completion(self):
+        self.append('user',1,'Still pending in log')
+        self.make_runtime('idle')
+        status=self.status()
+        self.assertEqual(status['status'],'idle')
+        self.assertIsNone(status['latestCompletedTurnId'])
+        self.assertIsNone(self.client.work_logs([self.id])[0]['turns'][0]['completedAt'])
+
+    def test_live_working_runtime_survives_old_log_and_pid_reuse_is_rejected(self):
+        self.append('user',1,'Long task')
+        self.make_runtime('working')
+        self.assertEqual(self.status()['status'],'active')
+        self.make_runtime('idle',proc_start='122',kernel_start='123')
+        with patch('claude_sessions.time.time',return_value=1800000000):
+            self.assertEqual(self.status()['status'],'unknown')
+        self.assertIsNone(self.status()['latestCompletedTurnId'])
+
     def test_local_discovery_never_connects_ssh_and_survives_codex_outage(self):
         import run
         self.append('user',1,'Claude task')
