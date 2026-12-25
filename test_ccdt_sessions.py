@@ -24,6 +24,11 @@ class CCDTSessionsTests(unittest.TestCase):
             status = self.client.thread_statuses([PREFIX + "123"])[0]
         self.assertEqual(status["status"], "active")
 
+    def test_attached_terminal_with_latest_tool_is_active(self):
+        with patch.object(self.client, "_run_json", return_value={"state": "terminal", "last": {"tool": "Bash"}}):
+            status = self.client.thread_statuses([PREFIX + "123"])[0]
+        self.assertEqual(status["status"], "active")
+
     def test_logs_are_available_for_report_window(self):
         events = [{"type": "user", "text": "昨天的任务"}, {"type": "tool", "name": "Bash"},
                   {"type": "assistant", "text": "已完成"}]
