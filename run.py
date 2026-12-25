@@ -27,6 +27,7 @@ from background_events import BackgroundEventMonitor
 from ai_discovery import AIDiscovery, milliseconds
 from codex_monitor import CodexRolloutMonitor, CodexStateUnavailable
 from claude_sessions import ClaudeSessions, is_claude
+from ccdt_sessions import CCDTSessions, is_ccdt
 from deepseek_sessions import DeepSeekSessions, is_deepseek
 from feishu_notify import FeishuNotificationError, FeishuNotifier
 from performance_client import PerformanceClient, PerformanceError
@@ -1058,11 +1059,12 @@ CODEX_BRIDGE = CodexBridge()
 CODEX_MONITOR = CodexRolloutMonitor(CODEX_HOME)
 CODEX_WORK_LOGS = CodexWorkLogReader(CODEX_MONITOR, CODEX_BRIDGE)
 CLAUDE_SESSIONS = ClaudeSessions(Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")))
+CCDT_SESSIONS = CCDTSessions()
 DEEPSEEK_SESSIONS = DeepSeekSessions(Path(os.environ.get('DSH_HOME', Path.home() / '.dsh')))
 
 
 def is_non_codex(identifier):
-    return is_claude(identifier) or is_deepseek(identifier)
+    return is_claude(identifier) or is_ccdt(identifier) or is_deepseek(identifier)
 
 
 def local_ai_work_logs(thread_ids, since=None, until=None, include_process=True):
@@ -1071,6 +1073,9 @@ def local_ai_work_logs(thread_ids, since=None, until=None, include_process=True)
     rows = CODEX_WORK_LOGS.work_logs(codex_ids, since, until, include_process) if codex_ids else []
     if claude_ids:
         rows.extend(CLAUDE_SESSIONS.work_logs(claude_ids, since, until, include_process))
+    ccdt_ids = [i for i in thread_ids if is_ccdt(i)]
+    if ccdt_ids:
+        rows.extend(CCDT_SESSIONS.work_logs(ccdt_ids, since, until, include_process))
     deepseek_ids = [i for i in thread_ids if is_deepseek(i)]
     if deepseek_ids:
         rows.extend(DEEPSEEK_SESSIONS.work_logs(deepseek_ids, since, until, include_process))
@@ -1189,6 +1194,7 @@ def list_all_codex_threads() -> list[dict[str, Any]]:
         threads.extend(CLAUDE_SESSIONS.list_threads())
     except OSError:
         pass  # A missing Claude directory must not hide local Codex sessions.
+    threads.extend(CCDT_SESSIONS.list_threads())
     threads.extend(DEEPSEEK_SESSIONS.list_threads())
     return threads
 
@@ -1198,7 +1204,8 @@ def discover_local_ai_threads():
     codex = [row for row in CODEX_MONITOR.list_threads(limit=100000, include_archived=True)
              if '"subagent"' not in str(row.get('source') or '')]
     claude = CLAUDE_SESSIONS.list_threads(limit=100000)
-    return [{**row, 'hostId': 'local', 'provider': 'codex', 'sourceLabel': 'Codex · 本机'} for row in codex] + claude + DEEPSEEK_SESSIONS.list_threads(limit=100000)
+    ccdt = CCDT_SESSIONS.list_threads(limit=100000)
+    return [{**row, 'hostId': 'local', 'provider': 'codex', 'sourceLabel': 'Codex · 本机'} for row in codex] + claude + ccdt + DEEPSEEK_SESSIONS.list_threads(limit=100000)
 
 
 def task_sync_candidates(since_ms, until_ms):
@@ -1819,6 +1826,9 @@ def codex_statuses(refs: list[dict[str, str]]) -> list[dict[str, Any]]:
         if host_id == "local":
             claude_ids = [identifier for identifier in thread_ids if is_claude(identifier)]
             for status in CLAUDE_SESSIONS.thread_statuses(claude_ids):
+                statuses_by_key[(host_id, status["id"])] = status
+            ccdt_ids = [identifier for identifier in thread_ids if is_ccdt(identifier)]
+            for status in CCDT_SESSIONS.thread_statuses(ccdt_ids):
                 statuses_by_key[(host_id, status["id"])] = status
             deepseek_ids = [identifier for identifier in thread_ids if is_deepseek(identifier)]
             for status in DEEPSEEK_SESSIONS.thread_statuses(deepseek_ids):

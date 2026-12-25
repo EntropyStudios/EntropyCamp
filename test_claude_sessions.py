@@ -62,6 +62,7 @@ class ClaudeSessionsTests(unittest.TestCase):
              patch.object(run.DEEPSEEK_SESSIONS,'list_threads',return_value=[]), \
              patch.object(run.CODEX_MONITOR,'list_threads',side_effect=RuntimeError('offline')), \
              patch.object(run,'CLAUDE_SESSIONS',self.client), \
+             patch.object(run,'CCDT_SESSIONS',unittest.mock.Mock(list_threads=lambda: [])), \
              patch.object(run,'REMOTE_CODEX_BRIDGES',{'ssh-test': unittest.mock.Mock()}):
             threads=run.list_all_codex_threads()
             self.assertEqual([r['id'] for r in threads],[self.id])
