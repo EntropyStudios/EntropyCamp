@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
-from ai_discovery import AIDiscovery, MONTH_MS
+from ai_discovery import AIDiscovery, WEEK_MS
 from background_events import BackgroundEventMonitor
 from state_store import BusinessStateStore, CARDS, SESSION, HISTORY
 
@@ -41,7 +41,7 @@ assert.equal(sourcesLoading,false);
         now=1800000000000
         threads=[{'id':'a','name':'Codex task','updatedAt':now/1000,'hostId':'local'},
                  {'id':'claude-b','name':'Claude task','updatedAt':now,'hostId':'local'},
-                 {'id':'old','updatedAt':now-MONTH_MS-1}, {'id':'ssh','hostId':'ssh-old','updatedAt':now}]
+                 {'id':'old','updatedAt':now-WEEK_MS-1}, {'id':'ssh','hostId':'ssh-old','updatedAt':now}]
         discovery=AIDiscovery(lambda:threads,interval=0)
         cards=[{'id':'timer','title':'Timer','intervalMs':10},
                {'id':'existing','title':'My name','codexThreadId':'a','codexHost':'local','codexDue':True}]
@@ -50,11 +50,11 @@ assert.equal(sourcesLoading,false);
         self.assertEqual(cards[1]['title'],'My name')
         self.assertTrue(cards[1]['codexDue'])
         self.assertFalse(discovery.reconcile(cards,now))
-        self.assertTrue(discovery.reconcile(cards,now+MONTH_MS+1))
+        self.assertTrue(discovery.reconcile(cards,now+WEEK_MS+1))
         self.assertTrue(cards[1]['aiHidden'])
         self.assertNotIn('aiHidden',cards[0])
-        threads[0]['updatedAt']=(now+MONTH_MS+1000)/1000
-        discovery.reconcile(cards,now+MONTH_MS+1000)
+        threads[0]['updatedAt']=(now+WEEK_MS+1000)/1000
+        discovery.reconcile(cards,now+WEEK_MS+1000)
         self.assertFalse(cards[1]['aiHidden'])
         self.assertEqual(cards[1]['id'],'existing')
 

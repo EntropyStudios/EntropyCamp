@@ -2,7 +2,7 @@
 import time
 import uuid
 
-MONTH_MS = 30 * 86400 * 1000
+WEEK_MS = 7 * 86400 * 1000
 
 
 def milliseconds(value):
@@ -33,7 +33,7 @@ class AIDiscovery:
                 continue
             card = indexed.get(identifier)
             if card is None:
-                if now_ms - activity > MONTH_MS:
+                if now_ms - activity > WEEK_MS:
                     continue
                 card = {'id': str(uuid.uuid4()), 'title': (thread.get('name') or 'AI 对话')[:80],
                         'tag': '', 'intervalMs': 1800000, 'createdAt': now_ms,
@@ -57,7 +57,7 @@ class AIDiscovery:
                 activity = milliseconds(card.get('createdAt'))
             if not activity:
                 continue  # Missing metadata is not proof that a conversation expired.
-            hidden = now_ms - activity > MONTH_MS
+            hidden = now_ms - activity > WEEK_MS
             canonical = indexed.get(card['codexThreadId'])
             if canonical is not None and canonical is not card:
                 hidden = True  # Keep duplicate references/counts, show one reminder.
