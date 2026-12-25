@@ -77,14 +77,18 @@ class CCDTSessions:
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
             detail = row
         state = str(detail.get("state") or row.get("state") or "idle")
-        active = state in ACTIVE
+        last = detail.get("last") if isinstance(detail.get("last"), dict) else {}
+        # `sessions --json` uses `terminal` for an attached terminal whether a
+        # turn is running or idle. A latest tool event means Claude is still in
+        # that turn; a latest text/reply means the turn has returned.
+        active = state in ACTIVE or (state == "terminal" and bool(last.get("tool")))
         updated = self._timestamp(row.get("updated_at"))
         return {"id": identifier, "name": row.get("title") or "CCDT Claude 对话", "provider": "claude",
                 "sourceLabel": "Claude Code · CCDT", "hostId": "local", "exists": True,
                 "status": "active" if active else "idle", "phase": "reasoning" if active else "idle",
                 "phaseLabel": "处理中" if active else "保持关注", "activityStartedAt": updated if active else None,
                 "toolKind": "", "updatedAt": updated, "latestCompletedTurnId": None,
-                "latestCompletedAt": updated, "cwd": row.get("project") or "", "ccdtState": state}
+                "latestCompletedAt": None if active else updated, "cwd": row.get("project") or "", "ccdtState": state}
 
     def thread_statuses(self, identifiers):
         wanted = set(identifiers)
