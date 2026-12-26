@@ -4214,7 +4214,7 @@ function shortCwd(cwd) {
 }
 
 function aiProvider(identifier = "") {
-  return identifier.startsWith("deepseek-") ? "deepseek" : identifier.startsWith("claude-") ? "claude" : "codex";
+  return identifier.startsWith("deepseek-") ? "deepseek" : (identifier.startsWith("claude-") || identifier.startsWith("ccdt-")) ? "claude" : "codex";
 }
 
 function aiProviderLabel(identifier) {
@@ -4925,7 +4925,7 @@ async function loadCodexThreads() {
     codexThreads = data.threads || [];
     codexAvailable = true;
     await applyCodexThreadNames(codexThreads);
-    const claudeCount = codexThreads.filter((thread) => thread.id.startsWith("claude-")).length;
+    const claudeCount = codexThreads.filter((thread) => thread.id.startsWith("claude-") || thread.id.startsWith("ccdt-")).length;
     const deepseekCount = codexThreads.filter((thread) => thread.id.startsWith("deepseek-")).length;
     status.textContent = codexThreads.length ? `Codex ${codexThreads.length - claudeCount - deepseekCount} 个 · Claude Code ${claudeCount} 个 · DeepSeek ${deepseekCount} 个 · 仅本机` : "没有找到本机对话";
   } catch {
