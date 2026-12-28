@@ -1338,7 +1338,7 @@ def _read_task_sync_window(
                     **row,
                     "hostId": host_id,
                     "sourceLabel": source.get("sourceLabel") or host_id,
-                    "provider": "deepseek" if is_deepseek(thread_id) else "claude" if is_claude(thread_id) else "codex",
+                    "provider": "deepseek" if is_deepseek(thread_id) else "claude" if is_claude(thread_id) or is_ccdt(thread_id) else "codex",
                     "cwd": source.get("cwd") or "",
                 }
             )
@@ -1828,7 +1828,7 @@ def codex_statuses(refs: list[dict[str, str]]) -> list[dict[str, Any]]:
             for status in CLAUDE_SESSIONS.thread_statuses(claude_ids):
                 statuses_by_key[(host_id, status["id"])] = status
             ccdt_ids = [identifier for identifier in thread_ids if is_ccdt(identifier)]
-            for status in CCDT_SESSIONS.thread_statuses(ccdt_ids):
+            for status in CCDT_SESSIONS.thread_statuses(ccdt_ids, background=False):
                 statuses_by_key[(host_id, status["id"])] = status
             deepseek_ids = [identifier for identifier in thread_ids if is_deepseek(identifier)]
             for status in DEEPSEEK_SESSIONS.thread_statuses(deepseek_ids):
@@ -1865,9 +1865,14 @@ def background_codex_statuses(
 ) -> list[dict[str, Any]]:
     """Keep one unavailable SSH host from blocking every other notification."""
     grouped: dict[str, list[dict[str, str]]] = {}
+    ccdt_ids = []
     for ref in refs:
+        if (ref.get("hostId") or "local") == "local" and is_ccdt(ref["id"]):
+            ccdt_ids.append(ref["id"])
+            continue
         grouped.setdefault(ref.get("hostId") or "local", []).append(ref)
-    statuses: list[dict[str, Any]] = []
+    # Only the background reconciler needs the full index of confirmed turns.
+    statuses = CCDT_SESSIONS.thread_statuses(ccdt_ids, background=True)
     for host_refs in grouped.values():
         for offset in range(0, len(host_refs), MAX_REPORT_THREADS):
             try:
@@ -2019,7 +2024,7 @@ class ReminderHandler(http.server.SimpleHTTPRequestHandler):
         return body
 
     @staticmethod
-    def _thread_refs(parsed: urllib.parse.ParseResult) -> list[dict[str, str]]:
+    def _thread_refs(parsed: urllib.parse.ParseResult, limit: int = 50) -> list[dict[str, str]]:
         refs: list[dict[str, str]] = []
         seen: set[tuple[str, str]] = set()
         for raw_value in urllib.parse.parse_qs(parsed.query).get("id", []):
@@ -2038,7 +2043,7 @@ class ReminderHandler(http.server.SimpleHTTPRequestHandler):
                 continue
             seen.add((host, thread_id))
             refs.append({"hostId": host, "id": thread_id, "ref": value})
-        return refs[:50]
+        return refs[:limit]
 
     @staticmethod
     def _query_timestamp(
@@ -2068,7 +2073,7 @@ class ReminderHandler(http.server.SimpleHTTPRequestHandler):
         return codex_statuses(refs)
 
     def _codex_work_log(self, parsed: urllib.parse.ParseResult) -> None:
-        refs = self._thread_refs(parsed)[:MAX_REPORT_THREADS]
+        refs = self._thread_refs(parsed, limit=MAX_REPORT_THREADS)
         if not refs:
             self._json_response({"available": False, "error": "没有选择 Codex 对话"}, 400)
             return
@@ -2487,6 +2492,7 @@ def main() -> None:
     print(f"iPhone 小组件摘要已启动：http://127.0.0.1:{widget_port}/api/today")
     print("关闭这个窗口即可停止。")
     CODEX_MONITOR.start()
+    CCDT_SESSIONS.start(get_business_store().directory)
     get_feishu_notifier().start()
     background_events = BackgroundEventMonitor(
         store=get_business_store(),
@@ -2508,6 +2514,7 @@ def main() -> None:
         widget_server.server_close()
         widget_thread.join(timeout=3)
         background_events.close()
+        CCDT_SESSIONS.close()
         CODEX_MONITOR.close()
         CODEX_BRIDGE.close()
         for bridge in REMOTE_CODEX_BRIDGES.values():

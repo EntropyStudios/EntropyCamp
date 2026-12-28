@@ -212,7 +212,25 @@ class BackgroundEventMonitor:
             card_id = str(card.get("id") or "")
             has_baseline = card_id in baselines
             armed = card.get("codexArmed") is True
-            if not has_baseline or not armed:
+            # Dated transcripts recover both the first reply of a new card and
+            # multiple replies between polls. The read marker is independent.
+            completed = status.get("completedTurns")
+            if completed is not None:
+                start = (session.get("startedAt") or now_ms) / 1000
+                count = sum(at >= start for _, at in completed)
+                if counts.get(card_id) != count or baselines.get(card_id) != latest:
+                    counts[card_id] = count
+                    baselines[card_id] = latest
+                    session_changed = True
+                if not armed:
+                    card["codexArmed"] = True
+                    cards_changed = True
+                if not count:
+                    if card.get("codexLastSeenTurnId") != latest or card.get("codexDue"):
+                        card.update(codexLastSeenTurnId=latest, codexLatestTurnId=latest, codexDue=False)
+                        cards_changed = True
+                    continue
+            elif not has_baseline or not armed:
                 if card_id not in counts:
                     counts[card_id] = 0
                 baselines[card_id] = latest
@@ -247,6 +265,9 @@ class BackgroundEventMonitor:
                 if card.get(key) != value:
                     card[key] = value
                     cards_changed = True
+            if completed is not None and completed_at < status.get("notifySince", 0):
+                # Historical recovery must not send old Feishu alerts.
+                continue
             completion_count = sum(
                 value
                 for candidate in cards

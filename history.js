@@ -237,7 +237,7 @@
     const query = conversationSearch.value.trim().toLocaleLowerCase("zh-CN");
     return threadOptionsForEntry(entry).filter((thread) => {
       if (!query) return true;
-      return `${thread.title}\n${thread.name}`.toLocaleLowerCase("zh-CN").includes(query);
+      return `${thread.title}\n${thread.name}\n${thread.threadId.startsWith("ccdt-") ? "CCDT" : ""}`.toLocaleLowerCase("zh-CN").includes(query);
     });
   }
 
@@ -268,7 +268,7 @@
       marker.append(createElement("span"));
       const copy = createElement("span", "history-conversation-option-copy");
       const title = createElement("strong", "", thread.title);
-      const detail = createElement("small", "", `${thread.name} · 本班 ${thread.count} 次`);
+      const detail = createElement("small", "", `${thread.threadId.startsWith("ccdt-") ? "CCDT · " : ""}${thread.name} · 本班 ${thread.count} 次`);
       copy.append(title, detail);
       if (thread.count > 0) copy.append(createElement("em", "", "本班有完成记录"));
       label.append(input, marker, copy);
@@ -439,7 +439,7 @@
         const copy = createElement("span");
         copy.append(
           createElement("strong", "", conversation.title),
-          createElement("small", "", conversation.threadName),
+          createElement("small", "", (conversation.threadId.startsWith("ccdt-") ? "CCDT · " : "") + conversation.threadName),
         );
         row.append(copy, createElement("b", "", conversation.count ? `${conversation.count} 次` : "已补录"));
         saved.append(row);

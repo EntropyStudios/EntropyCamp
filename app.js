@@ -3918,7 +3918,7 @@ function renderWorkReflectionThreads() {
         <span class="reflection-thread-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m6 12 4 4 8-9" /></svg></span>
         <span class="reflection-thread-copy">
           <strong>${escapeHtml(conversation.title)}</strong>
-          <small>${escapeHtml(conversation.threadName)} · 本班 ${conversation.count} 次</small>
+          <small>${conversation.threadId.startsWith("ccdt-") ? "CCDT · " : ""}${escapeHtml(conversation.threadName)} · 本班 ${conversation.count} 次</small>
         </span>
       </label>`;
   }).join("");
@@ -4218,6 +4218,7 @@ function aiProvider(identifier = "") {
 }
 
 function aiProviderLabel(identifier) {
+  if (identifier?.startsWith("ccdt-")) return "Claude · CCDT";
   return {codex: "Codex", claude: "Claude Code", deepseek: "DeepSeek"}[aiProvider(identifier)];
 }
 
@@ -4261,6 +4262,11 @@ function reminderCardMarkup(card, now, { focus = false, compact = false } = {}) 
   const due = state === "due";
   const actionable = workSession.active && (due || rawState === "idle");
   const provider = linked ? aiProvider(card.codexThreadId) : "timer";
+  // CCDT initially names a terminal after its folder, then assigns a real
+  // conversation title. Distinguish terminals without replacing custom names.
+  const title = card.aiManaged && card.codexThreadId?.startsWith("ccdt-") &&
+    card.title === shortCwd(card.codexCwd).split("/").pop() && card.codexThreadName
+    ? card.codexThreadName : card.title;
   const hostLabel = card.codexHost && card.codexHost !== "local" ? "SSH" : aiProviderLabel(card.codexThreadId);
   const phaseStartedAt = Number(card.codexActivityStartedAt) || null;
   const runtime = formatElapsedSince(phaseStartedAt, now);
@@ -4292,14 +4298,14 @@ function reminderCardMarkup(card, now, { focus = false, compact = false } = {}) 
     compact ? "is-compact" : "",
   ].filter(Boolean).join(" ");
   return `
-    <article class="${classes}" data-card-id="${escapeHtml(card.id)}" tabindex="${actionable ? "0" : "-1"}" aria-label="${escapeHtml(card.title)}，${escapeHtml(statusText)}">
+    <article class="${classes}" data-card-id="${escapeHtml(card.id)}" tabindex="${actionable ? "0" : "-1"}" aria-label="${escapeHtml(title)}，${escapeHtml(statusText)}">
       <div class="card-head">
         <span class="tag">${escapeHtml(linked ? hostLabel : card.tag || "提醒")}</span>
-        <button class="edit-button" type="button" data-edit-card="${escapeHtml(card.id)}" aria-label="编辑 ${escapeHtml(card.title)}" title="编辑">
+        <button class="edit-button" type="button" data-edit-card="${escapeHtml(card.id)}" aria-label="编辑 ${escapeHtml(title)}" title="编辑">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"></path></svg>
         </button>
       </div>
-      <h2>${escapeHtml(card.title)}</h2>
+      <h2>${escapeHtml(title)}</h2>
       <div class="card-time">
         <small>${linked ? "对话状态" : rawState === "idle" ? "提醒" : "剩余时间"}</small>
         <strong class="countdown"${!linked && rawState === "running" ? ` data-countdown="${escapeHtml(card.id)}"` : ""}>${escapeHtml(statusText)}</strong>
@@ -5096,7 +5102,10 @@ function refreshCodexEventStream() {
 }
 
 async function fetchCodexStatusesForCards(linkedCards) {
-  linkedCards = linkedCards.filter((card) => !card.aiHidden && (!card.codexHost || card.codexHost === "local"));
+  // The background reader owns CCDT counts and read markers. Polling just the
+  // latest reply here would acknowledge first replies or lose batched turns.
+  linkedCards = linkedCards.filter((card) => !card.aiHidden && !card.codexThreadId.startsWith("ccdt-")
+    && (!card.codexHost || card.codexHost === "local"));
   if (!linkedCards.length) return [];
   const query = new URLSearchParams();
   [...new Set(linkedCards.map(cardCodexThreadRef))].forEach((ref) => query.append("id", ref));

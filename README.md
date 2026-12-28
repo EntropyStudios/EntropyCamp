@@ -62,7 +62,7 @@ python3 run.py          # 或双击 启动提醒卡片.sh
 - 日报记录页可选择本班关联过的 Codex 对话，导出 Markdown 或 JSON；聚合同一线程的全部追加式 rollout 分片，兼容新旧消息格式，只解析班次时间窗口并缓存未变化的结果
 - 历史日历记录班次、工作时长、完成次数、心情与备注，支持按班次时间范围补选历史对话
 - 多剪贴板页保存多条 TXT 原文或 Markdown，支持阅读 / 源码双模式、搜索、格式筛选、复制、编辑、置顶和删除
-- 本机 Claude Code（含 CloudCLI）会话可关联提醒、完成计数、下班保存、历史和日报；来源标注及边界见 [Claude Code 接入](docs/CLAUDE_CODE_SESSIONS.md)
+- 本机 Claude Code（含 CloudCLI）及已登录的 CC Desk Tunnel（ccdt）支持提醒、完成计数、下班保存、历史、日报和任务同步；来源标注及边界见 [Claude Code 接入](docs/CLAUDE_CODE_SESSIONS.md)
 - 提醒主页默认使用卡片：新回复突出、次要提醒紧凑收纳，不创建 WebGL 场景；星际实验展示保留在 `/?view=cosmos`。
 - 主页提供紧凑待办条，可快速添加和直接完成；独立待办页分为未完成与历史，支持优先级、截止时间、备注、排序、恢复与删除
 - 任务同步页按“上次点击至本次点击”的窗口冻结所选 Codex 对话；复制分析请求到统管对话，AI 通过本地 API 回写建议。人工勾选、编辑并保存确认后，再复制执行请求；进度与结果通过 API 返回，网页不直接修改外部系统。接口见 [任务同步 API](docs/TASK_SYNC_API.md)
@@ -91,7 +91,7 @@ python3 run.py          # 或双击 启动提醒卡片.sh
 
 ## 技术
 
-原生 HTML / CSS / JavaScript + Python 标准库服务。没有 React / Vite / npm 构建步骤，也没有 `package.json`。Node 仅用于检查与回归测试。
+原生 HTML / CSS / JavaScript + Python 标准库服务。没有 React / Vite / npm 构建步骤，也没有 `package.json`。可选的 CCDT 会话读取使用 ccdt 自带的 Node，其他功能无需 Node 运行时。
 
 服务解释器是 `/usr/bin/python3`（3.10.12）；交互 shell 的 `python3` 可能是另一套 3.11 环境，不要默认两者相同。
 

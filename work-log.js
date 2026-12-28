@@ -198,7 +198,7 @@ function renderThreadList() {
           <input data-report-card type="checkbox" value="${escapeHtml(card.id)}" ${checked} />
           <span>
             <strong>${escapeHtml(card.title || card.codexThreadName || "Codex 对话")}</strong>
-            <small>${card.codexThreadId.startsWith("deepseek-") ? "DeepSeek · " : card.codexThreadId.startsWith("claude-") ? "Claude Code · " : "Codex · "}${escapeHtml(card.codexThreadName || "AI 对话")} · 本班 ${count} 次</small>
+            <small>${providerLabel(card.codexThreadId)} · ${escapeHtml(card.codexThreadName || "AI 对话")} · 本班 ${count} 次</small>
           </span>
         </label>
       `;
@@ -212,9 +212,16 @@ function renderPage() {
   renderThreadList();
 }
 
+function providerLabel(id) {
+  if (id.startsWith("ccdt-")) return "Claude · CCDT";
+  if (id.startsWith("claude-")) return "Claude Code";
+  return id.startsWith("deepseek-") ? "DeepSeek" : "Codex";
+}
+
 function itemLabel(item) {
   if (item.role === "user") return "我";
   if (item.phase === "final_answer") return "AI 最终回复";
+  if (item.phase === "unconfirmed") return "AI 回复（未确认结束）";
   return "AI 过程";
 }
 
@@ -234,7 +241,7 @@ function buildMarkdown(report, selected) {
     const card = selectedByThread.get(codexThreadRef(thread));
     lines.push(`## ${card?.title || thread.name || "Codex 对话"}`);
     lines.push("");
-    lines.push(`${thread.provider === "deepseek" ? "DeepSeek" : thread.provider === "claude" ? "Claude Code" : "Codex"} 对话：${card?.codexThreadName || thread.name || "未命名对话"}`);
+    lines.push(`${providerLabel(thread.id)} 对话：${card?.codexThreadName || thread.name || "未命名对话"}`);
     lines.push(`本班完成：${card ? workCountForCard(card) : 0} 次`);
     lines.push("");
     if (thread.error) {
