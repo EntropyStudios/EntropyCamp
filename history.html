@@ -110,13 +110,14 @@
         <div class="history-conversation-toolbar">
           <label class="history-conversation-search" for="historyConversationSearch">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16.5 16.5 4 4" /></svg>
-            <input id="historyConversationSearch" type="search" autocomplete="off" placeholder="搜索提醒卡片或 Codex 对话名称" />
+            <input id="historyConversationSearch" type="search" autocomplete="off" placeholder="搜索卡片、对话名称或 CCDT" />
           </label>
+          <button class="history-selection-toggle" id="addCompletedConversations" type="button" hidden>补选有完成记录的对话</button>
           <button class="history-selection-toggle" id="toggleHistoryConversationSelection" type="button">全选当前结果</button>
         </div>
 
-        <div class="history-conversation-picker" id="historyConversationPicker" role="group" aria-label="选择要补录的 Codex 对话"></div>
-        <p class="history-conversation-status" id="historyConversationStatus" role="status" aria-live="polite">选择已关联的 Codex 对话</p>
+        <div class="history-conversation-picker" id="historyConversationPicker" role="group" aria-label="选择要补录的 AI 对话"></div>
+        <p class="history-conversation-status" id="historyConversationStatus" role="status" aria-live="polite">选择已关联的 AI 对话</p>
 
         <div class="history-conversation-dialog-actions">
           <button class="work-button" id="cancelHistoryConversationDialog" type="button">取消</button>

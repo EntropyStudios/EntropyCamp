@@ -8,7 +8,6 @@
   const STORE_VERSION = 2;
   const DISPLAY_TIME_ZONE = "Asia/Shanghai";
   const MAX_NOTE_LENGTH = 1600;
-  const MAX_CONVERSATIONS = 50;
   const DAY_MS = 24 * 60 * 60 * 1000;
   const MOODS = Object.freeze([
     Object.freeze({ id: "fulfilled", label: "充实", color: "#8fd1a7" }),
@@ -103,7 +102,9 @@
         ? row.hostId
         : "local";
       const key = `${hostId}::${threadId}`;
-      if (!threadId || seen.has(key) || conversations.length >= MAX_CONVERSATIONS) return;
+      // A report request may need batching, but stored references and the
+      // picker must not be truncated by a transport limit or card order.
+      if (!threadId || seen.has(key)) return;
       seen.add(key);
       const conversation = {
         threadId,
@@ -117,6 +118,15 @@
       conversations.push(conversation);
     });
     return conversations;
+  }
+
+  function conversationTitle(card) {
+    // CCDT names new terminals after the project folder until it has a title.
+    const folder = String(card.codexCwd || "").split(/[\\/]/).filter(Boolean).pop();
+    if (card.aiManaged && card.codexThreadId?.startsWith("ccdt-") && folder === card.title && card.codexThreadName) {
+      return card.codexThreadName;
+    }
+    return typeof card.title === "string" && card.title.trim() ? card.title.trim() : card.codexThreadName || "AI 对话";
   }
 
   function groupConversationChoices(cards, countsByCardId = {}, savedConversations = []) {
@@ -139,9 +149,7 @@
       }
       const conversation = {
         threadId,
-        title: typeof card.title === "string" && card.title.trim()
-          ? card.title.trim()
-          : card.codexThreadName || "Codex 对话",
+        title: conversationTitle(card),
         threadName: typeof card.codexThreadName === "string" && card.codexThreadName.trim()
           ? card.codexThreadName.trim()
           : "Codex 对话",
@@ -310,13 +318,13 @@
     STORE_VERSION,
     DISPLAY_TIME_ZONE,
     MAX_NOTE_LENGTH,
-    MAX_CONVERSATIONS,
     MOODS,
     dayKey,
     monthKey,
     shiftMonth,
     normalizeEntry,
     normalizeStore,
+    conversationTitle,
     groupConversationChoices,
     createEntry,
     entriesForDay,

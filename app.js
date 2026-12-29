@@ -36,6 +36,7 @@ let workSessionBusy = false;
 let workReflectionReturnFocus = null;
 let workReflectionPreview = false;
 let workReflectionConversationOptions = [];
+let reflectionSelectionEdited = false;
 let editingCardsBase;
 let recycleSaveQueue = Promise.resolve();
 let reflectionStartedFor;
@@ -3885,25 +3886,34 @@ function workCompletionBreakdown() {
     .filter((card) => card.codexThreadId && workCountForCard(card) > 0)
     .map((card) => ({
       cardId: card.id,
-      title: card.title || card.codexThreadName || "Codex 对话",
+      title: workHistoryCore.conversationTitle(card),
       count: workCountForCard(card),
     }));
 }
 
 function workConversationChoices() {
-  return workHistoryCore.groupConversationChoices(cards.filter((card) => !card.codexHost || card.codexHost === "local"), workSession.countsByCardId).filter((row) => cards.some((card) => card.codexThreadId === row.threadId && !card.aiHidden));
+  const eligible = cards.filter((card) =>
+    (!card.codexHost || card.codexHost === "local") && (!card.aiHidden || workCountForCard(card) > 0));
+  return workHistoryCore.groupConversationChoices(eligible, workSession.countsByCardId);
 }
 
 function syncWorkReflectionThreadSelection() {
   const inputs = [...workReflectionThreads.querySelectorAll("[data-reflection-thread]")];
-  const selected = inputs.filter((input) => input.checked).length;
-  workReflectionThreadCount.textContent = `${selected} / ${inputs.length} 个对话`;
+  const selected = selectedWorkConversations();
+  const count = selected.reduce((sum, conversation) => sum + conversation.count, 0);
+  workReflectionThreadCount.textContent = `已选 ${selected.length} / ${inputs.length} 个对话 · 覆盖 ${count} / ${totalWorkCount()} 次完成`;
   toggleReflectionThreads.disabled = inputs.length === 0;
-  toggleReflectionThreads.textContent = inputs.length && selected === inputs.length ? "清空" : "全选";
+  toggleReflectionThreads.textContent = inputs.length && selected.length === inputs.length ? "清空" : "全选";
 }
 
-function renderWorkReflectionThreads() {
-  workReflectionConversationOptions = workConversationChoices();
+function renderWorkReflectionThreads({ refresh = false } = {}) {
+  const options = workConversationChoices();
+  if (refresh && JSON.stringify(options) === JSON.stringify(workReflectionConversationOptions)) return;
+  const previous = refresh && reflectionSelectionEdited
+    ? new Set(selectedWorkConversations().map(conversationCodexThreadRef)) : null;
+  const scrollTop = refresh ? workReflectionThreads.scrollTop : 0;
+  const focusRef = refresh && workReflectionThreads.contains(document.activeElement) ? document.activeElement.value : null;
+  workReflectionConversationOptions = options;
   if (!workReflectionConversationOptions.length) {
     workReflectionThreads.innerHTML = '<div class="reflection-thread-empty">暂无关联的 AI 对话，本次仍可正常保存班次。</div>';
     syncWorkReflectionThreadSelection();
@@ -3911,17 +3921,24 @@ function renderWorkReflectionThreads() {
   }
   const hasCompleted = workReflectionConversationOptions.some((conversation) => conversation.count > 0);
   workReflectionThreads.innerHTML = workReflectionConversationOptions.map((conversation) => {
-    const checked = !hasCompleted || conversation.count > 0 ? "checked" : "";
+    const ref = conversationCodexThreadRef(conversation);
+    const checked = previous ? previous.has(ref) : !hasCompleted || conversation.count > 0;
+    const source = aiProviderLabel(conversation.threadId);
     return `
       <label class="reflection-thread-option">
-        <input data-reflection-thread type="checkbox" value="${escapeHtml(conversationCodexThreadRef(conversation))}" ${checked} />
+        <input data-reflection-thread type="checkbox" value="${escapeHtml(ref)}" ${checked ? "checked" : ""} />
         <span class="reflection-thread-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m6 12 4 4 8-9" /></svg></span>
         <span class="reflection-thread-copy">
-          <strong>${escapeHtml(conversation.title)}</strong>
-          <small>${conversation.threadId.startsWith("ccdt-") ? "CCDT · " : ""}${escapeHtml(conversation.threadName)} · 本班 ${conversation.count} 次</small>
+          <strong title="${escapeHtml(conversation.threadName)}">${escapeHtml(conversation.title)}</strong>
+          <small>${source} · 本班 ${conversation.count} 次${conversation.title === conversation.threadName ? "" : " · " + escapeHtml(conversation.threadName)}</small>
         </span>
       </label>`;
   }).join("");
+  workReflectionThreads.scrollTop = scrollTop;
+  if (focusRef) {
+    [...workReflectionThreads.querySelectorAll("[data-reflection-thread]")]
+      .find(input => input.value === focusRef)?.focus({ preventScroll: true });
+  }
   syncWorkReflectionThreadSelection();
 }
 
@@ -3951,6 +3968,7 @@ function openWorkReflectionDialog({ preview = false } = {}) {
   workReflectionPreview = preview;
   workReflectionReturnFocus = document.activeElement;
   workReflectionForm.reset();
+  reflectionSelectionEdited = false;
   workReflectionStatus.textContent = "";
   workReflectionDialog.dataset.preview = String(preview);
   if (preview) {
@@ -4262,11 +4280,7 @@ function reminderCardMarkup(card, now, { focus = false, compact = false } = {}) 
   const due = state === "due";
   const actionable = workSession.active && (due || rawState === "idle");
   const provider = linked ? aiProvider(card.codexThreadId) : "timer";
-  // CCDT initially names a terminal after its folder, then assigns a real
-  // conversation title. Distinguish terminals without replacing custom names.
-  const title = card.aiManaged && card.codexThreadId?.startsWith("ccdt-") &&
-    card.title === shortCwd(card.codexCwd).split("/").pop() && card.codexThreadName
-    ? card.codexThreadName : card.title;
+  const title = linked ? workHistoryCore.conversationTitle(card) : card.title;
   const hostLabel = card.codexHost && card.codexHost !== "local" ? "SSH" : aiProviderLabel(card.codexThreadId);
   const phaseStartedAt = Number(card.codexActivityStartedAt) || null;
   const runtime = formatElapsedSince(phaseStartedAt, now);
@@ -5290,9 +5304,12 @@ document.querySelector("#closeWorkReflection").addEventListener("click", closeWo
 document.querySelector("#cancelWorkReflection").addEventListener("click", closeWorkReflectionDialog);
 workReflectionForm.addEventListener("submit", saveWorkReflection);
 workReflectionThreads?.addEventListener("change", (event) => {
-  if (event.target.matches("[data-reflection-thread]")) syncWorkReflectionThreadSelection();
+  if (!event.target.matches("[data-reflection-thread]")) return;
+  reflectionSelectionEdited = true;
+  syncWorkReflectionThreadSelection();
 });
 toggleReflectionThreads?.addEventListener("click", () => {
+  reflectionSelectionEdited = true;
   const inputs = [...workReflectionThreads.querySelectorAll("[data-reflection-thread]")];
   const shouldSelect = inputs.some((input) => !input.checked);
   inputs.forEach((input) => { input.checked = shouldSelect; });
@@ -5383,6 +5400,10 @@ businessState.subscribe(async ({ keys }) => {
   }
   if (keys.includes(WORK_SESSION_KEY)) workSession = loadWorkSession();
   if (keys.includes(WORK_HISTORY_KEY)) workHistoryStore = loadWorkHistory();
+  if (workReflectionDialog.open && !workReflectionPreview && !workSessionBusy &&
+      workSession.active && reflectionStartedFor === workSession.startedAt) {
+    renderWorkReflectionThreads({ refresh: true });
+  }
   render();
   if (assignmentsChanged) await saveCards();
   refreshCodexEventStream();

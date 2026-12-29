@@ -49,6 +49,7 @@ function loadCards() {
           .filter((card) => card && !card.aiHidden && card.codexThreadId && (!card.codexHost || card.codexHost === "local"))
           .map((card) => ({
             ...card,
+            title: historyCore.conversationTitle(card),
             codexHost: typeof card.codexHost === "string" && /^ssh-[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(card.codexHost)
               ? card.codexHost
               : "local",
@@ -270,6 +271,30 @@ function buildMarkdown(report, selected) {
   return lines.join("\n").replace(/\n{4,}/g, "\n\n\n").trim() + "\n";
 }
 
+async function fetchWorkLog(ids, since, until, includeProcess) {
+  // The server limits a single report request to 100 threads. Keep a single
+  // shift window and the user's selection order across all batches.
+  const threads = [];
+  const query = new URLSearchParams({ since, includeProcess: includeProcess ? "1" : "0" });
+  if (until) query.set("until", String(until));
+  let report;
+  for (let offset = 0; offset < ids.length; offset += 100) {
+    const batch = ids.slice(offset, offset + 100);
+    query.delete("id");
+    batch.forEach(id => query.append("id", id));
+    const response = await fetch(`/api/codex/work-log?${query}`, { cache: "no-store" });
+    report = await response.json();
+    if (!response.ok || !report.available) throw new Error(report.error || "读取失败");
+    const byRef = new Map(report.threads.map(thread => [codexThreadRef(thread), thread]));
+    for (const ref of batch) {
+      const thread = byRef.get(ref);
+      if (!thread) throw new Error("部分已选对话未返回，请重试或检查对话来源。");
+      threads.push(thread);
+    }
+  }
+  return { ...report, threads };
+}
+
 async function generateReport() {
   const selected = selectedCards();
   if (!workSession.startedAt) {
@@ -287,17 +312,9 @@ async function generateReport() {
   reportPreview.value = "";
   updateExportButtons();
   reportStatus.textContent = "正在读取 AI 对话…";
-  const query = new URLSearchParams();
-  [...new Set(selected.map(codexThreadRef))].forEach((id) => query.append("id", id));
-  query.set("since", String(workSession.startedAt));
-  const until = exportUntil();
-  if (until) query.set("until", String(until));
-  query.set("includeProcess", includeProcessMessages.checked ? "1" : "0");
-
   try {
-    const response = await fetch(`/api/codex/work-log?${query}`, { cache: "no-store" });
-    const report = await response.json();
-    if (!response.ok || !report.available) throw new Error(report.error || "读取失败");
+    const ids = [...new Set(selected.map(codexThreadRef))];
+    const report = await fetchWorkLog(ids, workSession.startedAt, exportUntil() ?? Date.now(), includeProcessMessages.checked);
     currentJson = {
       exportedAt: Date.now(),
       workSession,
