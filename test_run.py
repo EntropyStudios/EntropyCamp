@@ -2511,6 +2511,61 @@ console.log(JSON.stringify(choices));
         })
         self.assertEqual(result[2]["count"], 0)
 
+    def test_shift_picker_and_history_keep_new_threads_after_many_hidden_cards(self):
+        result = self._run_core(r"""
+const core = require(process.argv[1]);
+const fs = require("node:fs");
+const path = require("node:path");
+const source = fs.readFileSync(path.join(path.dirname(process.argv[1]), "app.js"), "utf8");
+const picker = source.slice(source.indexOf("function workConversationChoices()"),
+                            source.indexOf("function syncWorkReflectionThreadSelection()"));
+const cards = Array.from({length: 112}, (_, index) => ({
+  id: "c" + index, codexThreadId: (index < 105 ? "thread-" : "ccdt-") + index,
+  title: "task " + index, aiHidden: index < 62 && index !== 17,
+}));
+cards.push({id: "ssh", codexHost: "ssh-old", codexThreadId: "old"}, {id: "timer"});
+const countsByCardId = {c17: 4, c71: 1, c96: 2, c99: 9, c105: 12, c106: 24, c107: 5,
+  c108: 8, c109: 1, c110: 12, c111: 13};
+const session = {startedAt: 1000, countsByCardId};
+const options = Function("workHistoryCore", "cards", "workSession", "workCountForCard",
+  picker + "\nreturn workConversationChoices()")(core, cards, session, c => countsByCardId[c.id] || 0);
+const checked = options.filter(t => t.count > 0);
+const oldRef = {threadId: "no-card", title: "archived", count: 1};
+const archive = core.createEntry({session, endedAt: 2000, conversations: [...options, oldRef]});
+const saved = core.normalizeStore(JSON.stringify({version: 2, entries: [archive]})).entries[0];
+const backfill = core.groupConversationChoices(cards, countsByCardId, saved.conversations);
+console.log(JSON.stringify({
+  visible: options.length, selected: checked.length, top: options[0].count,
+  ccdt: checked.filter(t => t.threadId.startsWith("ccdt-")).length,
+  covered: checked.reduce((s, t) => s + t.count, 0),
+  saved: saved.conversations.length, restored: backfill.some(t => t.threadId === oldRef.threadId),
+  newest: backfill.some(t => t.threadId === "ccdt-111" && t.count === 13),
+}));
+""")
+        self.assertEqual(result, {"visible": 51, "selected": 11, "top": 24, "ccdt": 7,
+                                  "covered": 91, "saved": 52, "restored": True, "newest": True})
+
+    def test_report_reads_all_saved_references_with_the_same_shift_window(self):
+        result = self._run_core(r"""
+const path = require("node:path");
+const source = require("node:fs").readFileSync(path.join(path.dirname(process.argv[1]), "work-log.js"), "utf8");
+const load = source.slice(source.indexOf("async function fetchWorkLog("),source.indexOf("async function generateReport()"));
+const seen = [];
+const fetch = async path => {
+  const query = new URL(path, "http://localhost").searchParams;
+  const ids = query.getAll("id").slice(0,100);
+  seen.push([query.get("since"),query.get("until"),query.get("includeProcess")]);
+  return {ok:true,json:async()=>({available:true,threads:ids.map(id=>({id,hostId:"local",turns:[]}))})};
+};
+const ids = Array.from({length: 113}, (_,i) => "ccdt-" + i);
+const read = Function("fetch", "codexThreadRef", load + "\nreturn fetchWorkLog;")(fetch, t => t.id);
+read(ids, 1000, 2000, false).then(report => console.log(JSON.stringify({
+  complete: JSON.stringify(report.threads.map(t=>t.id)) === JSON.stringify(ids),
+  windows: seen.every(item => item.join() === "1000,2000,0"),
+})));
+""")
+        self.assertEqual(result, {"complete": True, "windows": True})
+
     def test_work_history_keeps_local_and_ssh_threads_separate(self):
         result = self._run_core(r"""
 const core = require(process.argv[1]);
@@ -2565,7 +2620,6 @@ console.log(JSON.stringify(choices));
             self.assertIn(f'id="{element_id}"', html)
         self.assertIn('const WORK_HISTORY_KEY = "lumen-reminder-work-history-v1";', app)
         self.assertIn("conversations: selectedWorkConversations()", app)
-        self.assertIn('workHistoryCore.groupConversationChoices(cards.filter((card) => !card.codexHost || card.codexHost === "local"), workSession.countsByCardId)', app)
         self.assertIn('id="reportBackLink"', (project_root / "work-log.html").read_text(encoding="utf-8"))
         work_log = (project_root / "work-log.js").read_text(encoding="utf-8")
         self.assertIn("loadHistoricalContext()", work_log)

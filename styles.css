@@ -5068,12 +5068,19 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
 .reflection-thread-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-height: clamp(150px, 100svh - 725px, 335px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+  scrollbar-width: thin;
   gap: 7px;
   margin-top: 10px;
+  padding: 2px 5px 2px 2px;
 }
 
 .reflection-thread-option {
   display: grid;
+  position: relative;
   grid-template-columns: 24px minmax(0, 1fr);
   align-items: center;
   gap: 9px;
@@ -5152,7 +5159,7 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
 .reflection-thread-copy small {
   margin-top: 4px;
   color: var(--muted);
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .reflection-thread-empty {
@@ -5168,8 +5175,9 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
 .reflection-thread-count {
   display: block;
   margin-top: 7px;
-  color: rgba(245, 245, 247, 0.34);
-  font-size: 8px;
+  color: var(--muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
   text-align: right;
 }
 
@@ -5290,6 +5298,16 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
   justify-content: flex-end;
   gap: 9px;
   padding-top: 8px;
+}
+
+@media (max-height: 940px) {
+  .work-reflection-dialog form { padding: 16px 22px; }
+  .reflection-summary, .reflection-conversations, .reflection-moods, .reflection-note { margin-top: 12px; }
+  .reflection-summary > div { padding-block: 9px; }
+  .reflection-thread-list { max-height: clamp(130px, 100svh - 583px, 300px); }
+  .reflection-mood-grid label { height: 60px; }
+  .reflection-note textarea { height: 76px; min-height: 58px; margin-top: 5px; }
+  .reflection-status:empty { min-height: 0; }
 }
 
 @keyframes reflection-dialog-in {

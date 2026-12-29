@@ -51,6 +51,7 @@
   const conversationPicker = document.querySelector("#historyConversationPicker");
   const conversationStatus = document.querySelector("#historyConversationStatus");
   const conversationSelectionToggle = document.querySelector("#toggleHistoryConversationSelection");
+  const addCompletedConversations = document.querySelector("#addCompletedConversations");
   const saveHistoryConversations = document.querySelector("#saveHistoryConversations");
 
   let store = loadStore();
@@ -84,7 +85,8 @@
       const raw = rawValue === undefined ? businessState.getItem(CARDS_STORAGE_KEY) : rawValue;
       const parsed = JSON.parse(raw || "[]");
       return Array.isArray(parsed)
-        ? parsed.filter((card) => card && typeof card.id === "string" && typeof card.codexThreadId === "string" && card.codexThreadId)
+        ? parsed.filter((card) => card && typeof card.id === "string" && typeof card.codexThreadId === "string" && card.codexThreadId
+          && (!card.codexHost || card.codexHost === "local"))
         : [];
     } catch {
       return [];
@@ -233,21 +235,25 @@
     }));
   }
 
-  function visibleThreadOptions(entry) {
+  function visibleThreadOptions(options) {
     const query = conversationSearch.value.trim().toLocaleLowerCase("zh-CN");
-    return threadOptionsForEntry(entry).filter((thread) => {
+    return options.filter((thread) => {
       if (!query) return true;
-      return `${thread.title}\n${thread.name}`.toLocaleLowerCase("zh-CN").includes(query);
+      return `${thread.title}\n${thread.name}\n${thread.threadId.startsWith("ccdt-") ? "CCDT" : ""}`.toLocaleLowerCase("zh-CN").includes(query);
     });
   }
 
-  function updateConversationPickerStatus(entry, visibleCount) {
+  function updateConversationPickerStatus(entry, options, visibleCount) {
     const selectedCount = selectedConversationIds.size;
-    const suffix = visibleCount === threadOptionsForEntry(entry).length ? "" : ` · 当前显示 ${visibleCount} 个`;
+    const covered = options.reduce((sum, thread) => sum + (selectedConversationIds.has(thread.id) ? thread.count : 0), 0);
+    const suffix = visibleCount === options.length ? "" : ` · 当前显示 ${visibleCount} 个`;
+    const missing = options.filter(thread => thread.count > 0 && !selectedConversationIds.has(thread.id));
+    addCompletedConversations.hidden = !missing.length;
+    addCompletedConversations.textContent = `补选有完成记录的对话（${missing.length}）`;
     if (isDemoMode()) {
       conversationStatus.textContent = `演示模式 · 已选择 ${selectedCount} 个${suffix}，不会写入真实历史`;
     } else {
-      conversationStatus.textContent = `已选择 ${selectedCount} 个关联对话${suffix}`;
+      conversationStatus.textContent = `已选 ${selectedCount} 个对话 · 覆盖 ${covered} / ${entry.completionCount} 次完成${suffix}`;
     }
     saveHistoryConversations.textContent = selectedCount ? `保存 ${selectedCount} 个对话` : "清空已保存对话";
     saveHistoryConversations.disabled = isDemoMode();
@@ -256,7 +262,8 @@
   function renderConversationPicker() {
     const entry = entries.find((item) => item.id === editingEntryId);
     if (!entry) return;
-    const visible = visibleThreadOptions(entry);
+    const options = threadOptionsForEntry(entry);
+    const visible = visibleThreadOptions(options);
     const fragment = document.createDocumentFragment();
     visible.forEach((thread) => {
       const label = createElement("label", "history-conversation-option");
@@ -268,7 +275,7 @@
       marker.append(createElement("span"));
       const copy = createElement("span", "history-conversation-option-copy");
       const title = createElement("strong", "", thread.title);
-      const detail = createElement("small", "", `${thread.name} · 本班 ${thread.count} 次`);
+      const detail = createElement("small", "", `${thread.threadId.startsWith("ccdt-") ? "CCDT · " : ""}${thread.name} · 本班 ${thread.count} 次`);
       copy.append(title, detail);
       if (thread.count > 0) copy.append(createElement("em", "", "本班有完成记录"));
       label.append(input, marker, copy);
@@ -287,7 +294,7 @@
     const everyVisibleSelected = visible.length > 0 && visible.every((thread) => selectedConversationIds.has(thread.id));
     conversationSelectionToggle.textContent = everyVisibleSelected ? "取消当前结果" : "全选当前结果";
     conversationSelectionToggle.disabled = !visible.length;
-    updateConversationPickerStatus(entry, visible.length);
+    updateConversationPickerStatus(entry, options, visible.length);
   }
 
   function closeConversationDialog() {
@@ -439,7 +446,7 @@
         const copy = createElement("span");
         copy.append(
           createElement("strong", "", conversation.title),
-          createElement("small", "", conversation.threadName),
+          createElement("small", "", (conversation.threadId.startsWith("ccdt-") ? "CCDT · " : "") + conversation.threadName),
         );
         row.append(copy, createElement("b", "", conversation.count ? `${conversation.count} 次` : "已补录"));
         saved.append(row);
@@ -525,10 +532,21 @@
 
   conversationSearch.addEventListener("input", renderConversationPicker);
 
+  addCompletedConversations.addEventListener("click", () => {
+    const entry = entries.find((item) => item.id === editingEntryId);
+    if (!entry) return;
+    for (const thread of threadOptionsForEntry(entry)) {
+      if (thread.count > 0) selectedConversationIds.add(thread.id);
+    }
+    conversationSearch.value = "";
+    renderConversationPicker();
+    conversationPicker.scrollTop = 0;
+  });
+
   conversationSelectionToggle.addEventListener("click", () => {
     const entry = entries.find((item) => item.id === editingEntryId);
     if (!entry) return;
-    const visible = visibleThreadOptions(entry);
+    const visible = visibleThreadOptions(threadOptionsForEntry(entry));
     const allSelected = visible.length > 0 && visible.every((thread) => selectedConversationIds.has(thread.id));
     visible.forEach((thread) => {
       if (allSelected) selectedConversationIds.delete(thread.id);
@@ -541,7 +559,7 @@
     event.preventDefault();
     const entry = entries.find((item) => item.id === editingEntryId);
     if (!entry || isDemoMode()) return;
-    const oldById = new Map(entry.conversations.map((conversation) => [conversation.threadId, conversation]));
+    const oldById = new Map(entry.conversations.map((conversation) => [conversationRef(conversation), conversation]));
     const threadById = new Map(threadOptionsForEntry(entry).map((thread) => [thread.id, thread]));
     const conversations = [...selectedConversationIds].map((threadId) => {
       const old = oldById.get(threadId);
